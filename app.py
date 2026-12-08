@@ -541,6 +541,18 @@ def eeg_view(eeg: pd.DataFrame):
         st.plotly_chart(viz.eeg_timeline(good, oil, tm), width="stretch")
         st.caption("淺藍細線 = 每一秒的值（跳很大是正常的）；深藍粗線 = 每 30 秒取中位數，比較看得出趨勢。"
                    "背景：灰色 = 擦前、橘色 = 正在擦油（不算）、藍色 = 擦後。")
+        st.markdown("#### ▶️ 腦波重播：把這一天從頭播一遍")
+        fig_rp = viz.eeg_replay(good, oil)
+        if fig_rp is not None:
+            st.plotly_chart(fig_rp, width="stretch")
+            chart_notes.box(
+                ["按左下角 **▶ 播放**，放鬆度（藍）和專注度（橘）的線會跟著時間一點一點畫出來；"
+                 "隨時可以按 **⏸ 暫停**，或拖下面的拉桿跳到任何時間點。",
+                 "橫軸 **0 = 開始擦精油的那一刻**：負的是擦油前，0～5 分鐘正在擦油（不算），5～30 分鐘是擦後。",
+                 "上方標題會即時顯示現在是第幾分幾秒、在哪一段、兩個分數是多少。",
+                 "畫的是每 30 秒的中位數（把每秒亂跳的雜訊磨平），每 10 秒前進一格。"],
+                ["播放時特別注意**擦油那段（橘色背景）**前後：如果一擦完分數就掉、之後慢慢回升，"
+                 "可能是擦油時的動作干擾，而不是精油本身的效果。"])
     else:
         st.caption("這張圖需要「每秒」的原始資料：在左邊（或「🔄 裝置同步」）上傳腦波儀 CSV 後就會出現。"
                    "存進帳號的只有切好的時段平均，所以登入後只看舊紀錄時不會有這張圖。")
@@ -551,6 +563,15 @@ def eeg_view(eeg: pd.DataFrame):
         st.markdown("#### 🎨 腦波組成：每個時段，各種腦波占多少")
         st.plotly_chart(fig_bc, width="stretch")
         chart_notes.composition_note(eeg)
+    fig_br = viz.band_race(eeg)
+    if fig_br is not None:
+        st.markdown("#### 🎞 腦波組成動畫：擦前 → 擦後一段一段播")
+        st.plotly_chart(fig_br, width="stretch")
+        chart_notes.box(
+            ["按 **▶ 播放**，畫面會從「擦前」開始，每 5 分鐘一段依序換過去，長條會變長或變短。",
+             "長條 = 那種腦波占全部腦波的 %；括號裡是**比擦前多或少幾個百分點**。",
+             "看哪一條在擦後一直變長：α（放鬆）、θ（想睡）變長，通常代表比較放鬆；β（緊張）變長則相反。"],
+            [])
 
     # ---- 3d. 變化熱圖 ----
     fig_hm = viz.change_heatmap(eeg, metrics)

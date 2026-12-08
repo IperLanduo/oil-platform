@@ -76,6 +76,123 @@ def eeg_timeline(good: pd.DataFrame, oil_time, metric="Meditation", pre_min=5, s
     return fig
 
 
+# ---------------------------------------------------------------------------
+# 動態（會播放的）圖：plotly 的 frames = 一格一格的畫面，按 ▶ 就依序播放，像翻頁動畫
+# ---------------------------------------------------------------------------
+def _player(frame_ms: int, transition_ms: int, labels, prefix: str, tick_labels=True):
+    """播放 / 暫停按鈕和下面的時間拉桿（每一動態圖都一樣）。"""
+    play = dict(label="▶ 播放", method="animate",
+                args=[None, dict(frame=dict(duration=frame_ms, redraw=True), fromcurrent=True,
+                                 transition=dict(duration=transition_ms, easing="cubic-in-out"))])
+    pause = dict(label="⏸ 暫停", method="animate",
+                 args=[[None], dict(frame=dict(duration=0, redraw=False), mode="immediate")])
+    menus = [dict(type="buttons", direction="left", x=0, y=-0.12, xanchor="left", yanchor="top",
+                  showactive=False, buttons=[play, pause], bgcolor="#121a33", bordercolor=NEON,
+                  font=dict(color=INK), pad=dict(r=8, t=4))]
+    slider = dict(active=0, x=0.2, len=0.8, y=-0.08, yanchor="top", currentvalue=dict(prefix=prefix, font=dict(color=INK), visible=tick_labels),
+                  font=dict(color=INK2 if tick_labels else "rgba(0,0,0,0)", size=10 if tick_labels else 1),
+                  ticklen=4 if tick_labels else 0, bgcolor="#121a33", bordercolor=NEON, activebgcolor=NEON,
+                  tickcolor=INK2, pad=dict(t=30),
+                  steps=[dict(label=lab, method="animate",
+                              args=[[str(i)], dict(frame=dict(duration=0, redraw=True), mode="immediate")])
+                         for i, lab in enumerate(labels)])
+    return menus, [slider]
+
+
+def eeg_replay(good: pd.DataFrame, oil_time, pre_min=5, skip_min=5, after_min=30, step_s=10):
+    """
+    ▶ 腦波重播：把一次實驗從頭「播」一遍。放鬆度、專注度的線跟著時間慢慢畫出來，
+    背景標出 擦前 / 擦油中 / 擦後。橫軸 0 = 開始擦精油的那一刻（負的 = 擦油前幾分鐘）。
+    每 step_s 秒一格畫面；數值是 30 秒移動中位數（磨掉每秒的雜訊）。
+    """
+    oil = pd.Timestamp(oil_time)
+    d = good[(good["time"] >= oil - pd.Timedelta(minutes=pre_min)) &
+             (good["time"] <= oil + pd.Timedelta(minutes=after_min))].set_index("time").sort_index()
+    cols = [c for c in ("Meditation", "Attention") if c in d]
+    if d.empty or not cols:
+        return None
+    sm = d[cols].rolling("30s").median().resample(f"{step_s}s").last().dropna(how="all")
+    x = ((sm.index - oil).total_seconds() / 60).round(2)
+    style = {"Meditation": ("放鬆度", BLUE), "Attention": ("專注度", ORANGE)}
+
+    def phase(m):
+        return "擦前" if m < 0 else "擦油中（不算）" if m < skip_min else "擦後"
+
+    def traces(k):
+        out = []
+        for c in cols:
+            name, color = style[c]
+            out.append(go.Scatter(x=x[:k + 1], y=sm[c].values[:k + 1], mode="lines", name=name,
+                                  line=dict(color=color, width=3)))
+        for c in cols:   # 目前位置的發光圓點
+            name, color = style[c]
+            out.append(go.Scatter(x=[x[k]], y=[sm[c].values[k]], mode="markers", showlegend=False,
+                                  marker=dict(size=14, color=color, line=dict(color=INK, width=2)),
+                                  hovertemplate=f"{name}：%{{y:.0f}}<extra></extra>"))
+        return out
+
+    def title(k):
+        vals = "　".join(f"{style[c][0]} <b>{sm[c].values[k]:.0f}</b>" for c in cols if pd.notna(sm[c].values[k]))
+        m = x[k]
+        t = f"{abs(m):.0f} 分 {abs(m) * 60 % 60:02.0f} 秒"
+        when = f"擦油前 {t}" if m < 0 else f"擦油後 {t}"
+        return f"⏱ {when}（{phase(m)}）　{vals}"
+
+    frames = [go.Frame(name=str(k), data=traces(k), layout=dict(title_text=title(k))) for k in range(len(sm))]
+    fig = go.Figure(data=traces(0), frames=frames)
+    for name, a, b in [("擦前", -pre_min, 0), ("擦油中（不算）", 0, skip_min), ("擦後", skip_min, after_min)]:
+        fig.add_vrect(x0=a, x1=b, fillcolor=STAGE_FILL[name], line_width=0, layer="below",
+                      annotation_text=name, annotation_position="top left", annotation_font=dict(color=INK2, size=12))
+    _style(fig, 430, "分數（0～100）", "擦油後幾分鐘（0 = 開始擦精油）")
+    labels = [("擦油前 " if v < 0 else "擦油後 ") + f"{int(abs(v))} 分 {round(abs(v) * 60) % 60:02d} 秒" for v in x]
+    menus, sliders = _player(80, 0, labels, "", tick_labels=False)   # 格數太多，拉桿下面不寫刻度字
+    fig.update_layout(title=dict(text=title(0), font=dict(size=15, color=INK), x=0, y=0.98),
+                      margin=dict(l=10, r=10, t=80, b=120), updatemenus=menus, sliders=sliders,
+                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=1, xanchor="right"))
+    fig.update_xaxes(range=[-pre_min - 0.3, after_min + 0.3], dtick=5)
+    fig.update_yaxes(range=[0, 100])
+    return fig
+
+
+def band_race(eeg: pd.DataFrame):
+    """
+    ▶ 腦波組成動畫：一個時段一個畫面，5 種腦波各占多少 %，長條會「長長縮縮」地切換。
+    方便一眼看出擦前 → 擦後哪一種腦波變多、變少。
+    """
+    fams = [(n, [c for c in cols if c in eeg], col) for n, cols, col in BAND_FAMILIES]
+    fams = [f for f in fams if f[1]]
+    if not fams:
+        return None
+    avg = eeg.groupby("stage", observed=True)[[c for _, cols, _ in fams for c in cols]].mean()
+    if len(avg) < 2:
+        return None
+    share = pd.DataFrame({n: avg[cols].sum(axis=1) for n, cols, _ in fams})
+    share = share.div(share.sum(axis=1), axis=0) * 100
+    names = [n for n, _, _ in fams]
+    colors = [c for _, _, c in fams]
+    pre = share.loc["pre"] if "pre" in share.index else None
+
+    def bar(stage):
+        row = share.loc[stage]
+        text = [f"{v:.1f}%" + ("" if pre is None or stage == "pre" else f"（{v - pre[n]:+.1f}）")
+                for n, v in row.items()]
+        return [go.Bar(x=row.values, y=names, orientation="h", marker=dict(color=colors, line=dict(color="#0b1020", width=2)),
+                       text=text, textposition="outside", textfont=dict(color=INK), cliponaxis=False,
+                       hovertemplate="%{y}：%{x:.1f}%<extra></extra>")]
+
+    stages = list(share.index)
+    frames = [go.Frame(name=str(i), data=bar(s), layout=dict(title_text=f"🎞 {stage_label(s)}"))
+              for i, s in enumerate(stages)]
+    fig = go.Figure(data=bar(stages[0]), frames=frames)
+    _style(fig, 380, "", "占全部腦波的 %")
+    menus, sliders = _player(1200, 700, [stage_label(s) for s in stages], "")
+    fig.update_layout(title=dict(text=f"🎞 {stage_label(stages[0])}", font=dict(size=15, color=INK), x=0),
+                      margin=dict(l=10, r=40, t=50, b=120), updatemenus=menus, sliders=sliders, showlegend=False)
+    fig.update_xaxes(range=[0, min(100, share.values.max() * 1.25)], ticksuffix="%", gridcolor=GRID, showgrid=True)
+    fig.update_yaxes(autorange="reversed", gridcolor="rgba(0,0,0,0)")
+    return fig
+
+
 def eeg_pre_post(eeg: pd.DataFrame, metric="Meditation"):
     """每天一條線：左邊是擦前、右邊是擦後平均。線往上 = 擦後變高。"""
     w = eeg.pivot_table(index="date", columns="stage", values=metric, observed=True)
