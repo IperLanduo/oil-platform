@@ -1,0 +1,9 @@
+# 平台的外觀設定（Streamlit 啟動時會自動讀這個檔案）
+# 科技賽博風格：深藍黑底、霓虹青色當重點色
+[theme]
+base = "dark"
+primaryColor = "#22d3ee"
+backgroundColor = "#0b1020"
+secondaryBackgroundColor = "#121a33"
+textColor = "#e6f1ff"
+font = "sans serif"

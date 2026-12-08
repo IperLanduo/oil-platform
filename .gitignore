@@ -1,0 +1,17 @@
+# 不要上傳到 GitHub 的東西
+# 資料庫：裡面有你真實的腦波、睡眠資料和帳號
+*.db
+*.db-journal
+# 備份、截圖、影片：太大，或可能有真實資料
+備份_*/
+截圖/
+demo影片/
+oil-platform/
+app_第二版備份.py
+README_第二版備份.md
+上傳GitHub用/
+# Python 自動產生的暫存
+__pycache__/
+.pytest_cache/
+# 密碼、金鑰設定檔
+.streamlit/secrets.toml

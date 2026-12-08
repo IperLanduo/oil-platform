@@ -92,3 +92,13 @@ def test_compare_groups_object_columns():
     df = pd.DataFrame(rows).astype(object)
     out = sleep_view.compare_groups(df)
     assert out.loc[out["指標"].str.contains("分數|分"), "p 值"].notna().any()
+
+
+def test_as_numbers_for_charts():
+    """object 型態的分數要轉成真正的數字，不然 plotly 會把它當成一串文字、長條畫不出來。"""
+    import pandas as pd
+    import sleep_view
+    df = pd.DataFrame([{"date": "2026-12-03", "used_oil": 1, "score": 71, "spo2": None}]).astype(object)
+    out = sleep_view.as_numbers(df)
+    assert out["score"].dtype.kind in "if" and out["used_oil"].dtype.kind in "if"
+    assert str(out["date"].dtype).startswith("datetime64")

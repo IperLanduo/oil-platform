@@ -30,6 +30,7 @@ import loaders
 import sleep_view
 import viz
 import cursor_fx
+import chart_notes
 
 st.set_page_config(page_title="香當有感 ScentiQ", page_icon="🌿", layout="wide")
 
@@ -506,7 +507,7 @@ def eeg_view(eeg: pd.DataFrame):
     fig_pp = viz.eeg_pre_post(eeg, pm)
     if fig_pp is not None:
         st.plotly_chart(fig_pp, width="stretch")
-        st.caption("每一條線是一天。線往上 = 擦後變高、往下 = 擦後變低。白色虛線是所有天的平均。")
+        chart_notes.pre_post_note(eeg, pm)
 
     # ---- 3. 折線圖 ----
     st.markdown("#### 📈 每個時段的變化")
@@ -525,7 +526,7 @@ def eeg_view(eeg: pd.DataFrame):
                       yaxis_title=m, xaxis_title="時段", hovermode="x unified",
                       legend=dict(orientation="h", y=1.1, x=0))
     st.plotly_chart(fig, width="stretch")
-    st.caption("細線 = 每一天，白色粗虛線 = 平均。擦油後 0～5 分鐘正在擦油、不檢測，所以圖上沒有這段。")
+    chart_notes.stage_line_note(eeg, m, stage_label)
 
     # ---- 3b. 每秒時間軸（只有剛上傳原始 CSV 時才有每秒資料） ----
     raws = st.session_state.get("eeg_raw", {})
@@ -549,15 +550,14 @@ def eeg_view(eeg: pd.DataFrame):
     if fig_bc is not None:
         st.markdown("#### 🎨 腦波組成：每個時段，各種腦波占多少")
         st.plotly_chart(fig_bc, width="stretch")
-        st.caption("由淺到深是由慢到快的腦波。擦後如果 α（放鬆）或 θ（想睡）那一塊變厚、β（緊張）變薄，代表比較放鬆。"
-                   "每個時段先把各天平均，再算比例。")
+        chart_notes.composition_note(eeg)
 
     # ---- 3d. 變化熱圖 ----
     fig_hm = viz.change_heatmap(eeg, metrics)
     if fig_hm is not None:
         st.markdown("#### 🌡️ 一張圖看全部指標：比擦前變多少 %")
         st.plotly_chart(fig_hm, width="stretch")
-        st.caption("藍色 = 比擦前多、紅色 = 比擦前少、灰色 = 差不多；顏色越深變越多（超過 ±100% 用最深色）。")
+        chart_notes.heatmap_note(eeg, metrics, stage_label)
 
     # ---- 4. 所有指標 ----
     eeg_detail_view(eeg)
@@ -612,14 +612,47 @@ if DEV_SHORTCUT and "user" not in st.session_state and st.query_params.get("user
     st.session_state.user = st.query_params.get("user")
 
 
-def login_form():
+def has_guest_data(watch_file, eeg_file) -> bool:
+    has_sleep = len(st.session_state.get("guest_sleep", [])) > 0
+    return bool(watch_file or eeg_file or has_sleep)
+
+
+def save_guest_data(u, watch_file, eeg_file):
+    """
+    把訪客模式剛剛上傳／填寫的資料存進帳號 u（註冊或登入時都會用到）。
+    已經存過的日期不會被覆蓋（規則寫在 database.py）。存完把訪客的暫存清掉，避免重複存。
+    """
+    notes = []
+    if watch_file:
+        watch_file.seek(0)          # 檔案剛剛被讀過一次，要「倒帶」回開頭才能再讀
+        notes.append(db.import_watch_file(u, watch_file))
+    if eeg_file:
+        # 原始 CSV 要用畫面上填的擦油時間切好段，所以存「已經切好的表格」
+        notes.append(db.import_eeg_df(u, st.session_state.get("guest_eeg_df")))
+    gs = st.session_state.get("guest_sleep")
+    if gs is not None and len(gs):
+        recs = gs.to_dict("records")
+        saved = sum(1 for rec in recs if db.add_sleep(u, **rec))
+        skipped = len(recs) - saved
+        notes.append(f"已保存 {saved} 晚睡眠資料。" + (f"另有 {skipped} 晚帳號裡已經有了，沒有覆蓋。" if skipped else ""))
+        st.session_state.guest_sleep = gs.iloc[0:0]
+    st.session_state["login_notes"] = notes     # 登入後在畫面上方顯示「存了什麼」
+
+
+def login_form(watch_file=None, eeg_file=None):
     # st.form：把輸入框包成一組，按下按鈕時才一起送出
     with st.form("login"):
         u = st.text_input("帳號")
         pw = st.text_input("密碼", type="password")   # type="password"：打字時顯示成 ●●●
+        keep = False
+        if has_guest_data(watch_file, eeg_file):
+            # 訪客時填的睡眠、上傳的檔案，登入時可以一起存進帳號，不用重做一次
+            keep = st.checkbox("把我剛剛在訪客模式上傳／填寫的資料（腦波、手錶、睡眠）存進帳號", value=True)
         if st.form_submit_button("登入", type="primary", width="stretch"):
             ok, msg = db.login(u.strip(), pw)   # 連錯 5 次會鎖 15 分鐘（見 database.py 的 login）
             if ok:
+                if keep:
+                    save_guest_data(u.strip(), watch_file, eeg_file)
                 st.session_state.user = u.strip()
                 st.rerun()
             else:
@@ -636,8 +669,7 @@ def register_form(watch_file, eeg_file):
         r_pw = st.text_input("密碼（至少 8 字）", type="password")
         r_pw2 = st.text_input("再輸入一次密碼", type="password")
         keep = False
-        has_sleep = len(st.session_state.get("guest_sleep", [])) > 0
-        if watch_file or eeg_file or has_sleep:
+        if has_guest_data(watch_file, eeg_file):
             # 訪客剛剛上傳過檔案：讓他選要不要把這些資料直接存進新帳號，當作第一筆紀錄
             keep = st.checkbox("把我剛剛上傳的資料一起存進新帳號", value=True)
         if st.form_submit_button("註冊並登入", type="primary", width="stretch"):
@@ -646,15 +678,8 @@ def register_form(watch_file, eeg_file):
                 st.error(msg)
                 return
             u = r_user.strip()
-            if keep and watch_file:
-                watch_file.seek(0)          # 檔案剛剛被讀過一次，要「倒帶」回開頭才能再讀
-                db.import_watch_file(u, watch_file)
-            if keep and eeg_file:
-                # 原始 CSV 要用畫面上填的擦油時間切好段，所以存「已經切好的表格」
-                db.import_eeg_df(u, st.session_state.get("guest_eeg_df"))
-            if keep and has_sleep:
-                for rec in st.session_state.guest_sleep.to_dict("records"):
-                    db.add_sleep(u, **rec)
+            if keep:
+                save_guest_data(u, watch_file, eeg_file)
             st.session_state.user = u       # 註冊成功就直接登入，不用再打一次帳密
             st.rerun()
 
@@ -762,7 +787,7 @@ def guest_mode():
             register_form(watch_file, eeg_file)
         with c2.container(border=True):
             st.markdown("#### 🔑 已經有帳號？登入")
-            login_form()
+            login_form(watch_file, eeg_file)
         if not db.PRODUCTION:   # 正式模式不顯示展示帳號
             with st.expander("🧪 展示用帳號（所有人都是虛擬人物）"):
                 st.markdown(f"密碼都是 `{db.DEMO_PASSWORD}`。⚠️ 正式上線時要開「正式模式」，這些帳號就不能用預設密碼登入。")
@@ -869,6 +894,8 @@ def sync_tab():
 # ===========================================================================
 def user_mode():
     st.title(f"👋 {me_info['name']}，你好")
+    for n in st.session_state.pop("login_notes", []):
+        (st.warning if "沒有" in n else st.success)("📥 " + n)
     pending = db.get_requests(me, "待同意")
     if len(pending):
         st.warning(f"你有 **{len(pending)} 個資料修改請求**等待你同意，請點左邊選單的「🔔 通知與同意」處理。")

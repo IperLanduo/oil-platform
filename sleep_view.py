@@ -42,15 +42,28 @@ def hm(minutes) -> str:
     return f"{m // 60}h {m % 60:02d}m"
 
 
-def add_derived(df: pd.DataFrame) -> pd.DataFrame:
-    """多算一個「深眠比例」= 深眠 ÷ 在床總時間（App 上的 % 也是這樣算的）。"""
+NUMERIC_FIELDS = ("used_oil", "score", "in_bed_min", "asleep_min", "awake_min", "rem_min",
+                  "light_min", "deep_min", "spo2", "hr", "turns")
+
+
+def as_numbers(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    訪客模式的資料是一筆一筆 dict 拼起來的，空白格子是 None，pandas 會把整欄當成「物件」型態。
+    這種欄位 t 檢定算不了，丟給 plotly 畫圖也會變成一串文字、長條畫不出來。
+    所以一進睡眠分頁就先把這些欄位全部轉成數字（空白變 NaN）。
+    """
     df = df.copy()
-    # 訪客模式的資料是一筆一筆 dict 拼起來的，空白格子是 None，
-    # pandas 會把整欄當成「文字/物件」型態，t 檢定就算不了。這裡全部轉成數字（空白變 NaN）。
-    for c in ("used_oil", "score", "in_bed_min", "asleep_min", "awake_min", "rem_min",
-              "light_min", "deep_min", "spo2", "hr", "turns"):
+    for c in NUMERIC_FIELDS:
         if c in df.columns:
             df[c] = pd.to_numeric(df[c], errors="coerce")
+    if "date" in df.columns:
+        df["date"] = pd.to_datetime(df["date"])
+    return df
+
+
+def add_derived(df: pd.DataFrame) -> pd.DataFrame:
+    """多算一個「深眠比例」= 深眠 ÷ 在床總時間（App 上的 % 也是這樣算的）。"""
+    df = as_numbers(df)
     if len(df):
         for c in ("deep", "rem", "awake"):
             df[f"{c}_pct"] = df[f"{c}_min"] / df["in_bed_min"] * 100
@@ -260,15 +273,20 @@ def sleep_compare(df: pd.DataFrame):
         st.caption("p 值：如果精油其實沒效果，光靠運氣也會看到這麼大差異的機率。小於 0.05 才比較不像巧合；"
                    "兩種晚上各至少要 2 晚才能算。就算 p 很小，也不能證明是精油造成的（可能那幾天剛好比較累）。")
 
-    # 每晚睡眠分數的圖：有用精油的點塗綠色
+    # 每晚睡眠分數的長條圖：有用精油 = 藍色、沒用 = 灰色
     d = df.sort_values("date")
     fig = go.Figure()
     for flag, name, color in [(1, "有用精油", viz.BLUE), (0, "沒用精油", viz.GRAY)]:
         g = d[d["used_oil"] == flag]
         fig.add_bar(x=g["date"], y=g["score"], name=name, marker_color=color)
-    fig.update_layout(height=300, margin=dict(l=10, r=10, t=30, b=10), plot_bgcolor="rgba(0,0,0,0)",
-                      yaxis=dict(title="睡眠分數", range=[0, 100]), legend=dict(orientation="h", y=1.15, x=0))
-    st.plotly_chart(fig, width="stretch")
+    fig.update_layout(height=300, margin=dict(l=10, r=10, t=30, b=10),
+                      yaxis=dict(title="睡眠分數", range=[0, 100]), legend=dict(orientation="h", y=1.15, x=0),
+                      bargap=0.35)
+    fig.update_xaxes(tickformat="%m/%d")                     # 日期寫成 12/03
+    if len(d) and (d["date"].max() - d["date"].min()).days <= 14:
+        fig.update_xaxes(dtick=86400000)                     # 兩週以內：一天一格
+    st.plotly_chart(viz.dark(fig), width="stretch")
+    st.caption("每一根是一晚的睡眠分數：藍色 = 有用精油、灰色 = 沒用精油。")
 
 
 def render(df: pd.DataFrame, save, delete=None, key="sleep"):
@@ -276,6 +294,7 @@ def render(df: pd.DataFrame, save, delete=None, key="sleep"):
     整個睡眠分頁。
     df：目前的睡眠紀錄；save(dict)：存一晚；delete(date)：刪一晚（訪客可以不給）。
     """
+    df = as_numbers(df)     # 先把欄位轉成數字，後面的表格、圖、統計才不會出錯
     st.markdown("### 😴 睡眠：精油有沒有幫助入睡？")
     st.caption("資料來源：ASUS 手錶 App 的睡眠頁截圖。上傳截圖 → 平台自動讀出數字 → 你確認後儲存。")
     skipped = st.session_state.pop(f"{key}_skipped", None)

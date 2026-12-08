@@ -133,7 +133,7 @@ def change_heatmap(eeg: pd.DataFrame, metrics):
         z=z.values, x=[stage_label(s) for s in z.columns], y=list(z.index), zmin=-100, zmax=100, zmid=0,
         colorscale=[[0, "#eb6263"], [0.25, "#8c3f4f"], [0.5, NEUTRAL], [0.75, "#235ea8"], [1, "#338ced"]],
         text=pct.T.map(lambda v: f"{v:+.0f}%").values, texttemplate="%{text}", textfont=dict(size=12),
-        xgap=2, ygap=2, colorbar=dict(title="比擦前", ticksuffix="%"),
+        xgap=2, ygap=2, colorbar=dict(title=dict(text="比擦前", side="top"), ticksuffix="%", thickness=14, len=0.9),
         hovertemplate="%{y}<br>%{x}：比擦前 %{text}<extra></extra>"))
     _style(fig, 60 + 34 * len(metrics))
     fig.update_yaxes(autorange="reversed", gridcolor="rgba(0,0,0,0)")
