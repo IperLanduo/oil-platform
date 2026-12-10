@@ -124,6 +124,13 @@ def account_menu(title: str):
     return right.popover(title, width="stretch")
 
 
+def chart_subtitle(title: str, detail: str) -> str:
+    """圖表上方的一行小標：左邊亮青色的重點、右邊灰色的說明，例如「擦前 vs. 擦後｜每天一條線…」。"""
+    return (f"<div style='margin:2px 0 6px;font-size:0.95rem'>"
+            f"<span style='color:#22d3ee;font-weight:700'>{title}</span>"
+            f"<span style='color:#7d8aa8'>｜{detail}</span></div>")
+
+
 def footer_note(text: str):
     st.divider()
     st.caption(text)
@@ -500,33 +507,36 @@ def eeg_view(eeg: pd.DataFrame):
                  column_config={c: st.column_config.NumberColumn(format="%.1f")
                                 for c in pd.DataFrame(rows).columns if c.endswith(("擦前", "擦後"))})
 
-    # ---- 2b. 擦前 → 擦後 連線圖 ----
-    st.markdown("#### 🔀 連線圖：每天從擦前到擦後")
-    pm = st.radio("指標", [m for m in ("Meditation", "Attention") if m in eeg], horizontal=True, key="eeg_pp_metric",
-                  format_func=lambda x: {"Meditation": "放鬆度 Meditation", "Attention": "專注度 Attention"}[x])
-    fig_pp = viz.eeg_pre_post(eeg, pm)
-    if fig_pp is not None:
-        st.plotly_chart(fig_pp, width="stretch")
-        chart_notes.pre_post_note(eeg, pm)
-
-    # ---- 3. 折線圖 ----
-    st.markdown("#### 📈 每個時段的變化")
+    # ---- 2b + 3. 左右並排：左 = 擦前 vs 擦後（連線圖）、右 = 每個時段的變化（折線圖） ----
+    st.markdown("#### 🔀 擦前到擦後，怎麼變？")
+    left, right = st.columns(2, gap="large")
     metrics = [c for c in loaders.EEG_METRICS if c in eeg.columns]
-    m = st.selectbox("要看哪個指標", metrics, index=metrics.index("Meditation") if "Meditation" in metrics else 0,
-                     format_func=lambda x: f"{x}　{EEG_MEANING.get(x, '')}", key="eeg_view_metric")
-    fig = go.Figure()
-    for d, g in eeg.groupby("date"):
-        g = g.sort_values("stage")
-        fig.add_scatter(x=[stage_label(x) for x in g["stage"]], y=g[m], mode="lines+markers",
-                        name=pd.Timestamp(d).strftime("%m/%d"), line=dict(width=1.5), opacity=0.6)
-    avg = eeg.groupby("stage", observed=True)[m].mean()
-    fig.add_scatter(x=[stage_label(x) for x in avg.index], y=avg.values, mode="lines+markers",
-                    name="平均", line=dict(color=viz.INK, width=4, dash="dash"))
-    fig.update_layout(height=380, margin=dict(l=10, r=10, t=30, b=10), plot_bgcolor="rgba(0,0,0,0)",
-                      yaxis_title=m, xaxis_title="時段", hovermode="x unified",
-                      legend=dict(orientation="h", y=1.1, x=0))
-    st.plotly_chart(fig, width="stretch")
-    chart_notes.stage_line_note(eeg, m, stage_label)
+    with left:
+        st.markdown(chart_subtitle("擦前 vs. 擦後", "每天一條線，虛線為所有天平均"), unsafe_allow_html=True)
+        pm = st.radio("指標", [m for m in ("Meditation", "Attention") if m in eeg], horizontal=True,
+                      key="eeg_pp_metric",
+                      format_func=lambda x: {"Meditation": "放鬆度 Meditation", "Attention": "專注度 Attention"}[x])
+        fig_pp = viz.eeg_pre_post(eeg, pm)
+        if fig_pp is not None:
+            st.plotly_chart(fig_pp, width="stretch")
+            chart_notes.pre_post_note(eeg, pm)
+    with right:
+        st.markdown(chart_subtitle("擦後 5～30 分鐘", "每 5 分鐘一段，看變化何時出現"), unsafe_allow_html=True)
+        m = st.selectbox("要看哪個指標", metrics, index=metrics.index("Meditation") if "Meditation" in metrics else 0,
+                         format_func=lambda x: f"{x}　{EEG_MEANING.get(x, '')}", key="eeg_view_metric")
+        fig = go.Figure()
+        for d, g in eeg.groupby("date"):
+            g = g.sort_values("stage")
+            fig.add_scatter(x=[stage_label(x) for x in g["stage"]], y=g[m], mode="lines+markers",
+                            name=pd.Timestamp(d).strftime("%m/%d"), line=dict(width=1.5), opacity=0.6)
+        avg = eeg.groupby("stage", observed=True)[m].mean()
+        fig.add_scatter(x=[stage_label(x) for x in avg.index], y=avg.values, mode="lines+markers",
+                        name="平均", line=dict(color=viz.INK, width=4, dash="dash"))
+        fig.update_layout(height=380, margin=dict(l=10, r=10, t=30, b=10), plot_bgcolor="rgba(0,0,0,0)",
+                          yaxis_title=m, xaxis_title="時段", hovermode="x unified",
+                          legend=dict(orientation="h", y=1.1, x=0))
+        st.plotly_chart(fig, width="stretch")
+        chart_notes.stage_line_note(eeg, m, stage_label)
 
     # ---- 3b. 每秒時間軸（只有剛上傳原始 CSV 時才有每秒資料） ----
     raws = st.session_state.get("eeg_raw", {})
