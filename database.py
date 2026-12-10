@@ -35,15 +35,20 @@ DB_PATH = Path(os.environ.get("SCENTIQ_DB", HERE / "scentiq_demo.db"))
 
 # 正式模式：設定環境變數 SCENTIQ_PRODUCTION=1 才會打開。
 # 打開後：不顯示展示帳號、不能用展示密碼登入、開發者捷徑強制關閉。
-def _production_flag() -> bool:
-    """環境變數，或 Streamlit 雲端「Secrets」設定裡寫 SCENTIQ_PRODUCTION = "1"，都算打開。"""
-    if os.environ.get("SCENTIQ_PRODUCTION") == "1":
-        return True
+def _setting(name: str) -> str:
+    """讀一個設定值：先看環境變數，再看 Streamlit 雲端的「Secrets」。都沒有就回傳空字串。"""
+    if os.environ.get(name):
+        return os.environ[name]
     try:
         import streamlit as st
-        return str(st.secrets.get("SCENTIQ_PRODUCTION", "")) == "1"
-    except Exception:          # 沒有 secrets 設定檔（例如在自己電腦上）就當作沒打開
-        return False
+        return str(st.secrets.get(name, ""))
+    except Exception:          # 沒有 secrets 設定檔（例如在自己電腦上）就當作沒設定
+        return ""
+
+
+def _production_flag() -> bool:
+    """環境變數，或 Streamlit 雲端「Secrets」設定裡寫 SCENTIQ_PRODUCTION = "1"，都算打開。"""
+    return _setting("SCENTIQ_PRODUCTION") == "1"
 
 
 PRODUCTION = _production_flag()
@@ -54,6 +59,11 @@ SRC_SIM_SYNC = "模擬資料（示範同步）"
 SRC_ASUS_CSV = "ASUS CSV 匯入"
 SRC_APPLE_XML = "Apple 健康 XML 匯入"
 SRC_APPLE_ZIP = "Apple 健康 ZIP 匯入"
+
+
+def is_demo_user(username) -> bool:
+    """是不是虛構的示範帳號（emp01～emp08）？他們的手錶、腦波數據全部都是程式模擬的。"""
+    return username in {e[0] for e in EMPLOYEES}
 
 
 def is_simulated(source) -> bool:
@@ -141,6 +151,8 @@ def init_db():
     for (u,) in conn.execute("SELECT username FROM users WHERE pw_hash IS NULL").fetchall():
         salt, h = hash_password(DEMO_PASSWORD)
         conn.execute("UPDATE users SET salt=?, pw_hash=? WHERE username=?", (salt, h, u))
+    # 舊版的歡迎通知寫「資料會自動同步」，但平台其實沒有自動同步 → 改成正確的說法
+    conn.execute("UPDATE notifications SET body=? WHERE body=?", (WELCOME_BODY, OLD_WELCOME_BODY))
     conn.commit()
     has_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     # 清掉「未來」的資料：舊版的「立即同步」每按一次就往後加一天，按多了會跑到還沒到的日期。
@@ -151,7 +163,26 @@ def init_db():
     conn.commit()
     conn.close()
     if not has_users:
-        seed_demo()
+        if PRODUCTION:
+            seed_production_admin()   # 正式模式：不產生虛構員工，只建立真正的管理員
+        else:
+            seed_demo()
+
+
+def seed_production_admin():
+    """
+    正式模式（例如雲端網站）第一次啟動：不放任何虛構員工和模擬數據。
+    只有在 Secrets 裡設定 SCENTIQ_ADMIN_PASSWORD（至少 8 字）時，才建立管理員帳號 admin。
+    沒設定就沒有管理員，大家只能自己註冊一般用戶。
+    """
+    pw = _setting("SCENTIQ_ADMIN_PASSWORD")
+    if len(pw) < 8:
+        return
+    conn = connect()
+    conn.execute("INSERT OR IGNORE INTO users(username,name,dept,role,offsets,salt,pw_hash) VALUES (?,?,?,?,?,?,?)",
+                 (ADMIN[0], "管理員", ADMIN[2], "admin", "{}", *hash_password(pw)))
+    conn.commit()
+    conn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -235,6 +266,11 @@ def _skip_note(skipped):
             f" 這幾天之前已經存過，為了不覆蓋原本的數據，沒有重存：{'、'.join(skipped)}。")
 
 
+OLD_WELCOME_BODY = "你的 ASUS VivoWatch 與 BrainLink 腦波儀資料會自動同步到這裡。"
+WELCOME_BODY = ("這是虛構的示範帳號，裡面的手錶與腦波數據都是程式模擬的。"
+                "平台目前不會自動同步裝置，真實資料要到「🔄 裝置同步」自己上傳。")
+
+
 def seed_demo():
     """第一次啟動：建立帳號，並把範例資料改造成 8 位虛擬員工的資料。"""
     base_watch = loaders.load_watch_csv(SAMPLE_WATCH)
@@ -258,8 +294,7 @@ def seed_demo():
         e = _transform_eeg(base_eeg, off, rng)
         e["date"] = e["date"] + eeg_shift
         _insert_eeg(conn, user, e)
-        notify(conn, user, "系統", "歡迎使用 香當有感 ScentiQ",
-               "你的 ASUS VivoWatch 與 BrainLink 腦波儀資料會自動同步到這裡。")
+        notify(conn, user, "系統", "歡迎使用 香當有感 ScentiQ", WELCOME_BODY)
     conn.commit()
     conn.close()
     for user, *_ in EMPLOYEES:

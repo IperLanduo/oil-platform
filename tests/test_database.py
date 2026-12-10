@@ -95,3 +95,24 @@ def test_import_eeg_never_overwrites():
     db.delete_eeg_day("eegkeep", "2026-11-28")
     assert db.eeg_days("eegkeep") == []
     assert "已保存 1 天" in db.import_eeg_df("eegkeep", second)
+
+
+def test_demo_users_are_flagged_and_welcome_is_honest():
+    """示範帳號要能被認出來；歡迎通知不能再說「會自動同步」。"""
+    assert db.is_demo_user("emp01") and not db.is_demo_user("eegkeep")
+    notes = db.get_notifications("emp01")
+    assert not notes["body"].str.contains("自動同步到這裡").any()
+    assert notes["body"].str.contains("模擬").any()
+
+
+def test_production_seeds_no_fake_people(tmp_path, monkeypatch):
+    """正式模式第一次啟動：不產生虛構員工；有設定管理員密碼才建立 admin。"""
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "prod.db")
+    monkeypatch.setattr(db, "PRODUCTION", True)
+    monkeypatch.setenv("SCENTIQ_ADMIN_PASSWORD", "realpass123")
+    db.init_db()
+    users = db.get_users()
+    assert list(users["username"]) == ["admin"]
+    assert db.get_watch("emp01").empty
+    ok, _ = db.login("admin", "realpass123")
+    assert ok

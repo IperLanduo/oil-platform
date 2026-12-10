@@ -595,8 +595,12 @@ def experiments_table(experiments: pd.DataFrame):
         st.caption("還沒有任何實驗紀錄。")
 
 
-def simulated_note(raw: pd.DataFrame):
+def simulated_note(raw: pd.DataFrame, username=None):
     """資料裡有模擬資料時，明白告訴使用者，避免誤以為是真的裝置量測。"""
+    if username is not None and db.is_demo_user(username):
+        st.warning("🧪 **這是虛構的示範帳號**：這個人不存在，裡面的**手錶和腦波數據全部是程式模擬的**"
+                   "（用範例資料加上亂數變出來），只是用來展示平台功能，不是任何人的真實紀錄。")
+        return
     if "source" in raw and len(raw):
         n = int(raw["source"].apply(db.is_simulated).sum())
         if n:
@@ -610,7 +614,7 @@ def person_dashboard(username):
     if clean.empty and eeg.empty:
         st.warning("還沒有任何資料。")
         return None
-    simulated_note(raw)
+    simulated_note(raw, username)
     summary = rules.summarize_user(clean, eeg)
     period_caption(clean, eeg)
     grade_cards(summary)
@@ -622,7 +626,8 @@ def person_dashboard(username):
 # 訪客模式（一打開平台就是這個畫面，不用登入）
 # ===========================================================================
 users = db.get_users()
-name_of = dict(zip(users["username"], users["name"]))
+# 虛構的示範員工，名字後面加「🧪示範」，在任何名單裡都一眼看得出來不是真人
+name_of = {u: n + ("（🧪示範）" if db.is_demo_user(u) else "") for u, n in zip(users["username"], users["name"])}
 dept_of = dict(zip(users["username"], users["dept"]))
 
 # 開發者截圖用的捷徑：網址加 ?user=admin 就直接登入。
@@ -926,7 +931,7 @@ def user_mode():
                      ("notes", f"🔔 通知與同意（{unread}）"), ("sync", "🔄 裝置同步"),
                      ("raw", "📋 我的原始資料")], key="nav_user")
     raw, clean, eeg = load_person(me)
-    simulated_note(raw)
+    simulated_note(raw, me)
     if page == "eeg":
         eeg_view(eeg)
     elif page == "sleep":
@@ -1020,6 +1025,10 @@ def advice_panel(username, key):
 def admin_mode():
     st.title("🏢 全公司健康管理")
     emps = users[users["role"] == "user"]
+    n_demo = int(emps["username"].map(db.is_demo_user).sum())
+    if n_demo:
+        st.warning(f"🧪 員工名單裡有 **{n_demo} 位虛構的示範員工**（名字後面標「🧪示範」），"
+                   "他們的手錶和腦波數據都是程式模擬的，只用來展示功能。下面的全公司統計也包含他們。")
     summaries = {u: db.user_summary(u) for u in emps["username"]}
     alerts = notes[(notes["category"] == "警示") & (notes["handled"] == 0)]
     pending_all = db.get_requests(status="待同意")
